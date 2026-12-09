@@ -13907,23 +13907,35 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         cfg.kitCustomGroups.forEach(function(grp, gi) {
           if (!grp || typeof grp !== 'object') return;
           if (!grp.id) grp.id = 'kcg-' + gi;
-          if (typeof grp.title !== 'string') grp.title = 'Nova Opção do Kit';
+          if (typeof grp.title !== 'string') grp.title = 'Nova Categoria do Kit';
           if (typeof grp.desc !== 'string') grp.desc = '';
           if (!['step_extras', 'step_bolo', 'step_doces', 'step_salgados'].includes(grp.placement)) grp.placement = 'step_extras';
           if (!Array.isArray(grp.kitIds)) grp.kitIds = [];
+          if (typeof grp.includeBoloGrande !== 'boolean') grp.includeBoloGrande = false;
           if (typeof grp.required !== 'boolean') grp.required = false;
           if (typeof grp.allowMulti !== 'boolean') grp.allowMulti = true;
+          if (grp.minSelect == null || isNaN(Number(grp.minSelect))) grp.minSelect = grp.required ? 1 : 0;
+          else grp.minSelect = Math.max(0, Math.min(20, Math.round(Number(grp.minSelect))));
+          if (grp.maxSelect == null || isNaN(Number(grp.maxSelect))) grp.maxSelect = grp.allowMulti ? 0 : 1;
+          else grp.maxSelect = Math.max(0, Math.min(50, Math.round(Number(grp.maxSelect))));
+          if (grp.maxSelect > 0 && grp.minSelect > grp.maxSelect) grp.minSelect = grp.maxSelect;
+          grp.required = grp.minSelect > 0;
+          grp.allowMulti = grp.maxSelect !== 1;
           if (typeof grp.active !== 'boolean') grp.active = true;
           if (!Array.isArray(grp.options)) grp.options = [];
+          if (grp.priceMode !== 'by_size' && grp.priceMode !== 'fixed') {
+            grp.priceMode = grp.options.some(function(o) { return o && o.priceMode === 'by_size'; }) ? 'by_size' : 'fixed';
+          }
           grp.options.forEach(function(opt, oi) {
             if (!opt || typeof opt !== 'object') return;
             if (!opt.id) opt.id = grp.id + '-opt-' + oi;
-            if (typeof opt.name !== 'string') opt.name = 'Item';
+            if (typeof opt.name !== 'string') opt.name = 'Opção';
             if (typeof opt.desc !== 'string') opt.desc = '';
             if (typeof opt.unitLabel !== 'string') opt.unitLabel = '';
-            if (typeof opt.allowQty !== 'boolean') opt.allowQty = true;
+            if (typeof opt.subOptionsText !== 'string') opt.subOptionsText = '';
+            if (typeof opt.allowQty !== 'boolean') opt.allowQty = (opt.priceMode !== 'by_size');
             if (typeof opt.active !== 'boolean') opt.active = true;
-            if (opt.priceMode !== 'by_size' && opt.priceMode !== 'fixed') opt.priceMode = 'fixed';
+            if (opt.priceMode !== 'by_size' && opt.priceMode !== 'fixed') opt.priceMode = grp.priceMode || 'by_size';
             if (!opt.priceBySize || typeof opt.priceBySize !== 'object') opt.priceBySize = {};
             opt.price = Math.max(0, Number(opt.price || 0));
           });
@@ -14204,6 +14216,76 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         window.renderEncomendaOptionsModalBodyV15_9_13();
       };
 
+      window.parseCustomSubOptionsV15_9_40 = function(optObj) {
+        if (!optObj || typeof optObj.subOptionsText !== 'string') return [];
+        return optObj.subOptionsText.split(/[,;\n]+/).map(function(s) { return s.trim(); }).filter(Boolean);
+      };
+
+      window.setKitCustomGroupPriceModeV15_9_40 = function(gIdx, mode) {
+        const cfg = window.ensureFullEncomendaCfgV15_9_13();
+        const grp = cfg.kitCustomGroups[Number(gIdx)];
+        if (!grp) return;
+        const nextMode = (mode === 'fixed') ? 'fixed' : 'by_size';
+        grp.priceMode = nextMode;
+        (grp.options || []).forEach(function(opt) {
+          if (!opt) return;
+          opt.priceMode = nextMode;
+          if (!opt.priceBySize || typeof opt.priceBySize !== 'object') opt.priceBySize = {};
+        });
+        window.persistEncomendaCfgEditV15_9_13(false, false);
+        window.renderEncomendaOptionsModalBodyV15_9_13();
+        toast(nextMode === 'by_size'
+          ? '📏 Preços por tamanho do bolo/kit ativados nesta categoria!'
+          : '💰 Preço fixo ativado para todas as opções desta categoria.');
+      };
+
+      window.updateKitCustomGroupLimitsV15_9_40 = function(gIdx, field, rawVal) {
+        const cfg = window.ensureFullEncomendaCfgV15_9_13();
+        const grp = cfg.kitCustomGroups[Number(gIdx)];
+        if (!grp) return;
+        const n = Math.max(0, Math.min(50, Math.round(Number(String(rawVal || '0').replace(',', '.')) || 0)));
+        if (field === 'minSelect') {
+          grp.minSelect = Math.min(20, n);
+          if (grp.maxSelect > 0 && grp.minSelect > grp.maxSelect) grp.maxSelect = grp.minSelect;
+        } else if (field === 'maxSelect') {
+          grp.maxSelect = n;
+          if (grp.maxSelect > 0 && grp.minSelect > grp.maxSelect) grp.minSelect = grp.maxSelect;
+        }
+        grp.required = grp.minSelect > 0;
+        grp.allowMulti = grp.maxSelect !== 1;
+        window.persistEncomendaCfgEditV15_9_13(false, false);
+        window.renderEncomendaOptionsModalBodyV15_9_13();
+      };
+
+      window.updateKitCustomOptionBasePriceV15_9_40 = function(gIdx, optIdx, rawVal, rerenderNow) {
+        const cfg = window.ensureFullEncomendaCfgV15_9_13();
+        const grp = cfg.kitCustomGroups[Number(gIdx)];
+        if (!grp || !Array.isArray(grp.options) || !grp.options[Number(optIdx)]) return;
+        const opt = grp.options[Number(optIdx)];
+        const n = parseFloat(String(rawVal || '0').replace(',', '.'));
+        opt.price = isNaN(n) ? 0 : Math.max(0, Math.round(n * 100) / 100);
+        window.persistEncomendaCfgEditV15_9_13(false, false);
+        if (rerenderNow) {
+          window.renderEncomendaOptionsModalBodyV15_9_13();
+          return;
+        }
+        if (opt.priceMode === 'by_size') {
+          const strip = document.getElementById('kcgSizeStrip_' + gIdx + '_' + optIdx);
+          if (strip) {
+            strip.querySelectorAll('input[data-sizeid]').forEach(function(inp) {
+              const sid = inp.getAttribute('data-sizeid');
+              const smode = inp.getAttribute('data-sizemode') || 'bolo';
+              if (opt.priceBySize && opt.priceBySize[sid] != null && opt.priceBySize[sid] !== '') return;
+              const arrSz = smode === 'kit' ? (cfg.kitFestaSizes || []) : (cfg.boloSizes || []);
+              const szObj = arrSz.find(function(x) { return x && String(x.id) === String(sid); });
+              if (szObj) {
+                inp.value = window.resolveEncExtraUnitPriceV15_9_38(opt, szObj, smode).value;
+              }
+            });
+          }
+        }
+      };
+
       window.toggleKitCustomOptPriceModeV15_9_38 = function(gIdx, optIdx, isBySize) {
         const cfg = window.ensureFullEncomendaCfgV15_9_13();
         const grp = cfg.kitCustomGroups[Number(gIdx)];
@@ -14211,6 +14293,8 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         const opt = grp.options[Number(optIdx)];
         opt.priceMode = isBySize ? 'by_size' : 'fixed';
         if (!opt.priceBySize || typeof opt.priceBySize !== 'object') opt.priceBySize = {};
+        if (isBySize) grp.priceMode = 'by_size';
+        else if (!(grp.options || []).some(function(o) { return o && o.priceMode === 'by_size'; })) grp.priceMode = 'fixed';
         window.persistEncomendaCfgEditV15_9_13(false, false);
         window.renderEncomendaOptionsModalBodyV15_9_13();
       };
@@ -14232,14 +14316,14 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         window.renderEncomendaOptionsModalBodyV15_9_13();
       };
 
-      window.buildExtraBySizeStripHtmlV15_9_38 = function(cfg, itemObj, onChangeBuilder, includeBoloSizes) {
+      window.buildExtraBySizeStripHtmlV15_9_38 = function(cfg, itemObj, onChangeBuilder, includeBoloSizes, stripDomId) {
         if (!itemObj || itemObj.priceMode !== 'by_size') return '';
         const boloCells = includeBoloSizes ? (cfg.boloSizes || []).map(function(bs) {
           const rB = window.resolveEncExtraUnitPriceV15_9_38(itemObj, bs, 'bolo');
           return '<label class="flex items-center gap-1 px-2 py-1 rounded-lg border ' + (rB.isManual ? 'bg-amber-50 border-brand-gold' : 'bg-white border-brand-sand') + '" title="' + (rB.isManual ? 'Valor fixo manual (apague para voltar ao automático)' : 'Escalado automaticamente a partir do valor base') + '">' +
             '<span class="text-[10px] font-bold text-brand-dark/75">🎂 ' + window.escapeHtml(window.shortSizeLabelV15_9_25(bs.name)) + ':</span>' +
             '<span class="text-[10px] text-brand-goldDark font-bold">+R$</span>' +
-            '<input type="number" min="0" step="0.5" value="' + rB.value + '" onchange="' + onChangeBuilder(bs.id) + '" class="w-12 text-center font-extrabold text-[11px] bg-transparent text-brand-dark focus:outline-none" />' +
+            '<input type="number" min="0" step="0.5" data-sizeid="' + window.escapeHtml(bs.id) + '" data-sizemode="bolo" value="' + rB.value + '" onchange="' + onChangeBuilder(bs.id) + '" class="w-12 text-center font-extrabold text-[11px] bg-transparent text-brand-dark focus:outline-none" />' +
           '</label>';
         }).join('') : '';
 
@@ -14248,11 +14332,11 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
           return '<label class="flex items-center gap-1 px-2 py-1 rounded-lg border ' + (rK.isManual ? 'bg-amber-50 border-brand-gold' : 'bg-white border-brand-sand') + '" title="' + (rK.isManual ? 'Valor fixo manual para este kit (apague para herdar o aro automaticamente)' : (rK.inheritedFrom ? ('Herdando automaticamente de ' + rK.inheritedFrom) : 'Escalado automaticamente')) + '">' +
             '<span class="text-[10px] font-bold text-brand-dark/75">🎉 ' + window.escapeHtml(window.shortSizeLabelV15_9_25(ks.name)) + ':</span>' +
             '<span class="text-[10px] text-brand-goldDark font-bold">+R$</span>' +
-            '<input type="number" min="0" step="0.5" value="' + rK.value + '" onchange="' + onChangeBuilder(ks.id) + '" class="w-12 text-center font-extrabold text-[11px] bg-transparent text-brand-dark focus:outline-none" />' +
+            '<input type="number" min="0" step="0.5" data-sizeid="' + window.escapeHtml(ks.id) + '" data-sizemode="kit" value="' + rK.value + '" onchange="' + onChangeBuilder(ks.id) + '" class="w-12 text-center font-extrabold text-[11px] bg-transparent text-brand-dark focus:outline-none" />' +
           '</label>';
         }).join('');
 
-        return '<div class="mt-2 pt-2 border-t border-brand-gold/40 space-y-1.5">' +
+        return '<div' + (stripDomId ? (' id="' + window.escapeHtml(stripDomId) + '"') : '') + ' class="mt-2 pt-2 border-t border-brand-gold/40 space-y-1.5">' +
           '<div class="flex flex-wrap items-center gap-1.5">' +
             '<span class="text-[10px] font-extrabold text-brand-goldDark">📏 Preço por tamanho (apague p/ herdar automático):</span>' +
             boloCells + kitCells +
@@ -14611,15 +14695,19 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         const kitObj = kitScope.length ? (cfg.kitFestaSizes || []).find(function(k) { return k && k.id === kitScope[0]; }) : null;
         cfg.kitCustomGroups.push({
           id: gid,
-          title: kitObj ? ('🎁 Opção Extra — ' + window.shortSizeLabelV15_9_25(kitObj.name)) : '🎁 Nova Opção do Kit Festa',
-          desc: 'Descreva aqui como a cliente deve escolher esta opção (ex: bebidas, assados, decoração...).',
+          title: kitObj ? ('🎁 Nova Categoria — ' + window.shortSizeLabelV15_9_25(kitObj.name)) : '🎁 Nova Categoria Personalizada do Kit',
+          desc: 'Escolha as opções desejadas para personalizar seu pedido.',
           placement: 'step_extras',
           kitIds: kitScope,
+          includeBoloGrande: false,
+          priceMode: 'by_size',
+          minSelect: 0,
+          maxSelect: 0,
           required: false,
           allowMulti: true,
           active: true,
           options: [
-            { id: gid + '-opt-1', name: 'Nova Escolha 1', desc: 'Descrição curta da opção', price: 0, unitLabel: '', allowQty: true, active: true }
+            { id: gid + '-opt-1', name: 'Opção de Escolha 1', desc: '', price: 0, unitLabel: '', subOptionsText: '', allowQty: false, active: true, priceMode: 'by_size', priceBySize: {} }
           ]
         });
         window.persistEncomendaCfgEditV15_9_13(false, false);
@@ -14628,7 +14716,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
           const el = document.getElementById('kitCustomGroupCard_' + gid);
           if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }, 80);
-        toast('➕ Nova opção criada dentro do Kit! Edite o nome, descrição e itens abaixo.');
+        toast('➕ Nova categoria criada com preços por tamanho ativados! Adicione suas opções abaixo.');
       };
 
       window.updateKitCustomGroupFieldV15_9_37 = function(gIdx, field, rawVal, isBool, rerenderAfter) {
@@ -14676,7 +14764,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         cfg.kitCustomGroups.splice(i, 1);
         window.persistEncomendaCfgEditV15_9_13(false, false);
         window.renderEncomendaOptionsModalBodyV15_9_13();
-        toast('🗑️ Opção removida dos Kits!');
+        toast('🗑️ Categoria personalizada removida!');
       };
 
       window.addKitCustomOptionItemV15_9_37 = function(gIdx) {
@@ -14684,18 +14772,31 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         const grp = cfg.kitCustomGroups[Number(gIdx)];
         if (!grp) return;
         if (!Array.isArray(grp.options)) grp.options = [];
+        const newIdx = grp.options.length;
+        const defMode = (grp.priceMode === 'fixed') ? 'fixed' : 'by_size';
         grp.options.push({
-          id: grp.id + '-opt-' + Date.now(),
-          name: 'Novo Item ' + (grp.options.length + 1),
+          id: grp.id + '-opt-' + Date.now() + '-' + newIdx,
+          name: 'Opção de Escolha ' + (newIdx + 1),
           desc: '',
           price: 0,
           unitLabel: '',
-          allowQty: true,
-          active: true
+          subOptionsText: '',
+          allowQty: defMode === 'fixed',
+          active: true,
+          priceMode: defMode,
+          priceBySize: {}
         });
         window.persistEncomendaCfgEditV15_9_13(false, false);
         window.renderEncomendaOptionsModalBodyV15_9_13();
-        toast('➕ Novo item adicionado à opção!');
+        setTimeout(function() {
+          const inp = document.getElementById('kcgOptName_' + gIdx + '_' + newIdx);
+          if (inp) {
+            inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            inp.focus();
+            if (typeof inp.select === 'function') inp.select();
+          }
+        }, 60);
+        toast('➕ Nova opção de escolha adicionada à categoria!');
       };
 
       window.updateKitCustomOptionItemV15_9_37 = function(gIdx, optIdx, field, rawVal, valType, rerenderAfter) {
@@ -14735,7 +14836,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         grp.options.splice(i, 1);
         window.persistEncomendaCfgEditV15_9_13(false, false);
         window.renderEncomendaOptionsModalBodyV15_9_13();
-        toast('🗑️ Item removido da opção!');
+        toast('🗑️ Opção removida da categoria!');
       };
 
       window.renderKitCustomGroupsEditorHtmlV15_9_37 = function(cfg) {
@@ -14750,12 +14851,15 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
 
         const groupsHtml = groups.length === 0
           ? '<div class="p-4 rounded-xl bg-brand-cream border border-dashed border-brand-gold/60 text-center text-xs text-brand-dark/70 space-y-1.5">' +
-              '<p class="font-bold text-brand-dark">Nenhuma opção personalizada criada ainda.</p>' +
-              '<p class="text-[11px]">Clique em <strong>➕ Criar Nova Opção no Kit</strong> acima para adicionar novas escolhas (ex: Bebidas, Salgados Assados, Decoração, Descartáveis ou Lembrancinhas).</p>' +
+              '<p class="font-bold text-brand-dark">Nenhuma categoria personalizada criada ainda.</p>' +
+              '<p class="text-[11px]">Clique em <strong>➕ Criar Nova Categoria no Kit</strong> acima para criar seções com opções de escolha, sub-sabores e preços automáticos por tamanho do bolo/kit.</p>' +
             '</div>'
           : groups.map(function(grp, gi) {
               const isAct = grp.active !== false;
               const isAllKits = !Array.isArray(grp.kitIds) || grp.kitIds.length === 0;
+              const grpBySize = grp.priceMode !== 'fixed';
+              const minSel = Math.max(0, Number(grp.minSelect || 0));
+              const maxSel = Math.max(0, Number(grp.maxSelect || 0));
               const kitChecksHtml =
                 '<label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer ' + (isAllKits ? 'bg-brand-dark text-brand-gold border-brand-gold' : 'bg-white text-brand-dark/75 border-brand-sand') + '">' +
                   '<input type="checkbox" ' + (isAllKits ? 'checked' : '') + ' onchange="window.toggleKitCustomGroupKitScopeV15_9_37(' + gi + ',\'__ALL__\',this.checked)" class="w-3 h-3 accent-brand-gold" />' +
@@ -14767,33 +14871,42 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
                     '<input type="checkbox" ' + (checked ? 'checked' : '') + ' onchange="window.toggleKitCustomGroupKitScopeV15_9_37(' + gi + ',\'' + window.escapeHtml(ks.id) + '\',this.checked)" class="w-3 h-3 accent-brand-dark" />' +
                     '<span>' + window.escapeHtml(window.shortSizeLabelV15_9_25(ks.name)) + '</span>' +
                   '</label>';
-                }).join('');
+                }).join('') +
+                '<label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-extrabold cursor-pointer ' + (grp.includeBoloGrande ? 'bg-emerald-700 text-white border-emerald-800 shadow-sm' : 'bg-white text-brand-dark/75 border-brand-sand') + '" title="Quando marcado, esta categoria também aparece na Etapa 4 do Bolo Grande Comemorativo usando os preços por Aro">' +
+                  '<input type="checkbox" ' + (grp.includeBoloGrande ? 'checked' : '') + ' onchange="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'includeBoloGrande\',this.checked,true,true)" class="w-3 h-3 accent-emerald-500" />' +
+                  '<span>🎂 Também no Bolo Grande</span>' +
+                '</label>';
 
               const optsArr = Array.isArray(grp.options) ? grp.options : [];
               const optsRowsHtml = optsArr.length === 0
-                ? '<div class="p-3 rounded-xl bg-white border border-dashed border-brand-sand text-center text-[11px] text-brand-dark/60">Sem itens nesta opção. Clique em <strong>+ Adicionar Item</strong> abaixo.</div>'
+                ? '<div class="p-3 rounded-xl bg-white border border-dashed border-brand-sand text-center text-[11px] text-brand-dark/60">Sem opções de escolha nesta categoria. Clique em <strong>➕ Adicionar Opção de Escolha</strong>.</div>'
                 : optsArr.map(function(opt, oi) {
                     const optAct = opt.active !== false;
                     const optBySize = opt.priceMode === 'by_size';
+                    const stripDomId = 'kcgSizeStrip_' + gi + '_' + oi;
                     const optSizeStrip = window.buildExtraBySizeStripHtmlV15_9_38(cfg, opt, function(sid) {
                       return 'window.updateKitCustomOptSizePriceV15_9_38(' + gi + ',' + oi + ',\'' + window.escapeHtml(sid) + '\',this.value)';
-                    }, true);
-                    return '<div class="p-2.5 rounded-xl border ' + (optAct ? 'bg-white border-brand-sand' : 'bg-brand-sand/40 border-brand-sand opacity-70') + ' space-y-1.5">' +
+                    }, true, stripDomId);
+                    return '<div class="p-2.5 rounded-xl border ' + (optAct ? (optBySize ? 'bg-white border-brand-gold/75' : 'bg-white border-brand-sand') : 'bg-brand-sand/40 border-brand-sand opacity-70') + ' space-y-2">' +
                       '<div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">' +
-                        '<div class="sm:col-span-4"><label class="text-[10px] font-bold text-brand-dark/65 block">Nome do Item *</label><input type="text" value="' + window.escapeHtml(opt.name || '') + '" onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'name\',this.value,\'text\',false)" class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-brand-sand bg-brand-cream/40 font-bold text-xs text-brand-dark" /></div>' +
-                        '<div class="sm:col-span-4"><label class="text-[10px] font-bold text-brand-dark/65 block">Descrição do Item</label><input type="text" value="' + window.escapeHtml(opt.desc || '') + '" onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'desc\',this.value,\'text\',false)" placeholder="Detalhes exibidos à cliente..." class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-brand-sand bg-brand-cream/40 text-xs" /></div>' +
-                        '<div class="sm:col-span-2"><label class="text-[10px] font-extrabold text-brand-goldDark block">' + (optBySize ? '+ Base (R$)' : '+ Valor Fixo (R$)') + '</label><input type="number" min="0" step="0.5" value="' + Number(opt.price || 0) + '" onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'price\',this.value,\'number\',' + (optBySize ? 'true' : 'false') + ')" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-brand-gold bg-white font-extrabold text-xs text-center text-brand-goldDark" /></div>' +
+                        '<div class="sm:col-span-4"><label class="text-[10px] font-bold text-brand-dark/70 block">Nome da Opção *</label><input id="kcgOptName_' + gi + '_' + oi + '" type="text" value="' + window.escapeHtml(opt.name || '') + '" oninput="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'name\',this.value,\'text\',false)" onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'name\',this.value,\'text\',false)" class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-brand-sand bg-brand-cream/40 font-bold text-xs text-brand-dark" /></div>' +
+                        '<div class="sm:col-span-4"><label class="text-[10px] font-bold text-brand-dark/70 block">Descrição curta (opcional)</label><input type="text" value="' + window.escapeHtml(opt.desc || '') + '" oninput="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'desc\',this.value,\'text\',false)" onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'desc\',this.value,\'text\',false)" placeholder="Detalhes exibidos à cliente..." class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-brand-sand bg-brand-cream/40 text-xs" /></div>' +
+                        '<div class="sm:col-span-2"><label class="text-[10px] font-extrabold text-brand-goldDark block">' + (optBySize ? '+ Base (R$)' : '+ Fixo (R$)') + '</label><input type="number" min="0" step="0.5" value="' + Number(opt.price || 0) + '" oninput="window.updateKitCustomOptionBasePriceV15_9_40(' + gi + ',' + oi + ',this.value,false)" onchange="window.updateKitCustomOptionBasePriceV15_9_40(' + gi + ',' + oi + ',this.value,false)" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-brand-gold bg-white font-extrabold text-xs text-center text-brand-goldDark" /></div>' +
                         '<div class="sm:col-span-2 flex items-center justify-end gap-1">' +
                           '<button type="button" onclick="window.moveKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',-1)" class="w-7 h-7 rounded-lg bg-brand-cream border border-brand-sand font-bold text-xs" title="Subir">↑</button>' +
                           '<button type="button" onclick="window.moveKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',1)" class="w-7 h-7 rounded-lg bg-brand-cream border border-brand-sand font-bold text-xs" title="Descer">↓</button>' +
-                          '<button type="button" onclick="window.deleteKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ')" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 font-bold text-xs" title="Excluir item">🗑️</button>' +
+                          '<button type="button" onclick="window.deleteKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ')" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 font-bold text-xs" title="Excluir opção">🗑️</button>' +
                         '</div>' +
                       '</div>' +
+                      '<div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1 border-t border-brand-sand/50">' +
+                        '<div class="sm:col-span-8 flex items-center gap-1.5"><span class="text-[10px] font-bold text-brand-dark/70 whitespace-nowrap">🎨 Sub-opções / Sabores:</span><input type="text" value="' + window.escapeHtml(opt.subOptionsText || '') + '" oninput="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'subOptionsText\',this.value,\'text\',false)" onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'subOptionsText\',this.value,\'text\',false)" placeholder="Opcional — separe por vírgula (ex: Morango, Uva, Mix)" class="flex-1 px-2 py-1 rounded-lg border border-brand-sand bg-brand-cream/40 text-[11px]" /></div>' +
+                        '<div class="sm:col-span-4 flex items-center gap-1.5"><span class="text-[10px] font-bold text-brand-dark/65 whitespace-nowrap">Unidade/Lote:</span><input type="text" value="' + window.escapeHtml(opt.unitLabel || '') + '" oninput="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'unitLabel\',this.value,\'text\',false)" onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'unitLabel\',this.value,\'text\',false)" placeholder="Ex: 2L, 25 un..." class="flex-1 min-w-0 px-2 py-1 rounded-lg border border-brand-sand bg-brand-cream/40 text-[11px]" /></div>' +
+                      '</div>' +
                       '<div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-brand-sand/60 text-[10.5px]">' +
-                        '<div class="flex items-center gap-1.5"><span class="text-brand-dark/65 font-bold">Unidade/Lote:</span><input type="text" value="' + window.escapeHtml(opt.unitLabel || '') + '" onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'unitLabel\',this.value,\'text\',false)" placeholder="Ex: 2L, 25 un..." class="w-28 px-2 py-0.5 rounded-lg border border-brand-sand bg-brand-cream/40 text-[11px]" /></div>' +
+                        '<span class="text-[10px] text-brand-dark/60 font-medium">' + (optBySize ? '📏 Preço acompanha o tamanho do bolo/kit' : '💰 Valor fixo independente do tamanho') + '</span>' +
                         '<div class="flex flex-wrap items-center gap-3">' +
                           '<label class="flex items-center gap-1 font-extrabold cursor-pointer ' + (optBySize ? 'text-brand-goldDark' : 'text-brand-dark/75') + '" title="Quando marcado, o preço se ajusta conforme o tamanho do bolo/kit"><input type="checkbox" ' + (optBySize ? 'checked' : '') + ' onchange="window.toggleKitCustomOptPriceModeV15_9_38(' + gi + ',' + oi + ',this.checked)" class="w-3.5 h-3.5 accent-brand-gold" /><span>📏 Varia p/ tamanho</span></label>' +
-                          (grp.allowMulti ? '<label class="flex items-center gap-1 font-bold text-brand-dark cursor-pointer"><input type="checkbox" ' + (opt.allowQty ? 'checked' : '') + ' onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'allowQty\',this.checked,\'bool\',true)" class="w-3.5 h-3.5 accent-brand-dark" /><span>Permitir Qtd (+/-)</span></label>' : '') +
+                          (maxSel !== 1 ? '<label class="flex items-center gap-1 font-bold text-brand-dark cursor-pointer"><input type="checkbox" ' + (opt.allowQty ? 'checked' : '') + ' onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'allowQty\',this.checked,\'bool\',true)" class="w-3.5 h-3.5 accent-brand-dark" /><span>Permitir Qtd (+/-)</span></label>' : '') +
                           '<label class="flex items-center gap-1 font-extrabold cursor-pointer ' + (optAct ? 'text-emerald-800' : 'text-rose-700') + '"><input type="checkbox" ' + (optAct ? 'checked' : '') + ' onchange="window.updateKitCustomOptionItemV15_9_37(' + gi + ',' + oi + ',\'active\',this.checked,\'bool\',true)" class="w-3.5 h-3.5 accent-emerald-600" /><span>' + (optAct ? 'Ativo' : 'Pausado') + '</span></label>' +
                         '</div>' +
                       '</div>' +
@@ -14803,40 +14916,52 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
 
               return '<div id="kitCustomGroupCard_' + window.escapeHtml(grp.id) + '" class="p-3.5 rounded-2xl border-2 ' + (isAct ? 'bg-brand-cream border-brand-gold/70' : 'bg-brand-sand/30 border-brand-sand opacity-75') + ' space-y-3">' +
                 '<div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">' +
-                  '<div class="sm:col-span-5"><label class="text-[10px] font-extrabold text-brand-dark block">✏️ Nome da Opção / Seção *</label><input type="text" value="' + window.escapeHtml(grp.title || '') + '" onchange="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'title\',this.value,false,false)" class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-brand-gold bg-white font-extrabold text-xs text-brand-dark" /></div>' +
-                  '<div class="sm:col-span-5"><label class="text-[10px] font-bold text-brand-dark/75 block">📝 Descrição exibida à cliente</label><input type="text" value="' + window.escapeHtml(grp.desc || '') + '" onchange="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'desc\',this.value,false,false)" placeholder="Explique o que a cliente pode escolher aqui..." class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-brand-sand bg-white text-xs" /></div>' +
+                  '<div class="sm:col-span-5"><label class="text-[10px] font-extrabold text-brand-dark block">✏️ Nome da Categoria / Seção *</label><input type="text" value="' + window.escapeHtml(grp.title || '') + '" oninput="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'title\',this.value,false,false)" onchange="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'title\',this.value,false,false)" class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-brand-gold bg-white font-extrabold text-xs text-brand-dark" /></div>' +
+                  '<div class="sm:col-span-5"><label class="text-[10px] font-bold text-brand-dark/75 block">📝 Descrição exibida à cliente</label><input type="text" value="' + window.escapeHtml(grp.desc || '') + '" oninput="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'desc\',this.value,false,false)" onchange="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'desc\',this.value,false,false)" placeholder="Explique o que a cliente pode escolher aqui..." class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-brand-sand bg-white text-xs" /></div>' +
                   '<div class="sm:col-span-2 flex items-center justify-end gap-1">' +
-                    '<button type="button" onclick="window.moveKitCustomGroupV15_9_37(' + gi + ',-1)" class="w-7 h-7 rounded-lg bg-white border border-brand-sand font-bold text-xs" title="Subir opção">↑</button>' +
-                    '<button type="button" onclick="window.moveKitCustomGroupV15_9_37(' + gi + ',1)" class="w-7 h-7 rounded-lg bg-white border border-brand-sand font-bold text-xs" title="Descer opção">↓</button>' +
-                    '<button type="button" onclick="window.deleteKitCustomGroupV15_9_37(' + gi + ')" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 font-bold text-xs" title="Excluir opção inteira">🗑️</button>' +
+                    '<button type="button" onclick="window.moveKitCustomGroupV15_9_37(' + gi + ',-1)" class="w-7 h-7 rounded-lg bg-white border border-brand-sand font-bold text-xs" title="Subir categoria">↑</button>' +
+                    '<button type="button" onclick="window.moveKitCustomGroupV15_9_37(' + gi + ',1)" class="w-7 h-7 rounded-lg bg-white border border-brand-sand font-bold text-xs" title="Descer categoria">↓</button>' +
+                    '<button type="button" onclick="window.deleteKitCustomGroupV15_9_37(' + gi + ')" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 font-bold text-xs" title="Excluir categoria inteira">🗑️</button>' +
                   '</div>' +
                 '</div>' +
 
-                '<div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-2 border-t border-brand-sand/80 text-[11px]">' +
-                  '<div class="sm:col-span-5 flex items-center gap-1.5">' +
-                    '<span class="font-bold text-brand-dark/75 whitespace-nowrap">📍 Onde aparece:</span>' +
+                '<div class="p-2.5 rounded-xl bg-white border border-brand-gold/50 flex flex-wrap items-center justify-between gap-2 text-[11px]">' +
+                  '<div class="flex flex-wrap items-center gap-1.5">' +
+                    '<span class="font-extrabold text-brand-dark">💰 Preço das opções:</span>' +
+                    '<button type="button" onclick="window.setKitCustomGroupPriceModeV15_9_40(' + gi + ',\'by_size\')" class="px-2.5 py-1 rounded-lg border font-extrabold text-[10.5px] transition ' + (grpBySize ? 'bg-brand-dark text-brand-gold border-brand-gold shadow-sm' : 'bg-brand-cream text-brand-dark/70 border-brand-sand hover:border-brand-gold') + '">📏 Por tamanho do bolo/kit</button>' +
+                    '<button type="button" onclick="window.setKitCustomGroupPriceModeV15_9_40(' + gi + ',\'fixed\')" class="px-2.5 py-1 rounded-lg border font-extrabold text-[10.5px] transition ' + (!grpBySize ? 'bg-brand-dark text-brand-gold border-brand-gold shadow-sm' : 'bg-brand-cream text-brand-dark/70 border-brand-sand hover:border-brand-gold') + '">💰 Preço fixo</button>' +
+                  '</div>' +
+                  '<div class="flex flex-wrap items-center gap-2">' +
+                    '<label class="flex items-center gap-1 font-bold text-brand-dark" title="0 = opcional | 1 ou mais = obrigatório escolher"><span>Mín.:</span><input type="number" min="0" max="20" value="' + minSel + '" onchange="window.updateKitCustomGroupLimitsV15_9_40(' + gi + ',\'minSelect\',this.value)" class="w-12 px-1.5 py-0.5 rounded-lg border border-brand-sand bg-brand-cream text-center font-extrabold text-xs" /></label>' +
+                    '<label class="flex items-center gap-1 font-bold text-brand-dark" title="0 = sem limite | 1 = escolha única | 2+ = até N escolhas"><span>Máx.:</span><input type="number" min="0" max="50" value="' + maxSel + '" onchange="window.updateKitCustomGroupLimitsV15_9_40(' + gi + ',\'maxSelect\',this.value)" class="w-12 px-1.5 py-0.5 rounded-lg border border-brand-sand bg-brand-cream text-center font-extrabold text-xs" /></label>' +
+                    '<span class="text-[10px] text-brand-dark/60 font-semibold">' + (minSel === 0 ? 'Opcional' : ('Obrig. mín. ' + minSel)) + ' • ' + (maxSel === 0 ? 'Livre' : (maxSel === 1 ? 'Escolha única' : ('Até ' + maxSel))) + '</span>' +
+                  '</div>' +
+                '</div>' +
+
+                '<div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1 text-[11px]">' +
+                  '<div class="sm:col-span-7 flex items-center gap-1.5">' +
+                    '<span class="font-bold text-brand-dark/75 whitespace-nowrap">📍 Onde aparece no Kit:</span>' +
                     '<select onchange="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'placement\',this.value,false,true)" class="flex-1 px-2 py-1 rounded-lg border border-brand-sand bg-white font-bold text-[11px]">' +
                       placementOpts.map(function(po) { return '<option value="' + po.v + '" ' + (grp.placement === po.v ? 'selected' : '') + '>' + po.l + '</option>'; }).join('') +
                     '</select>' +
                   '</div>' +
-                  '<div class="sm:col-span-7 flex flex-wrap items-center gap-3 sm:justify-end">' +
-                    '<label class="flex items-center gap-1 font-bold text-brand-dark cursor-pointer"><input type="checkbox" ' + (grp.allowMulti ? 'checked' : '') + ' onchange="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'allowMulti\',this.checked,true,true)" class="w-3.5 h-3.5 accent-brand-dark" /><span>Múltipla escolha</span></label>' +
-                    '<label class="flex items-center gap-1 font-bold text-amber-900 cursor-pointer"><input type="checkbox" ' + (grp.required ? 'checked' : '') + ' onchange="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'required\',this.checked,true,true)" class="w-3.5 h-3.5 accent-amber-600" /><span>Obrigatória</span></label>' +
+                  '<div class="sm:col-span-5 flex flex-wrap items-center gap-3 sm:justify-end">' +
                     '<label class="flex items-center gap-1 font-extrabold cursor-pointer ' + (isAct ? 'text-emerald-800' : 'text-rose-700') + '"><input type="checkbox" ' + (isAct ? 'checked' : '') + ' onchange="window.updateKitCustomGroupFieldV15_9_37(' + gi + ',\'active\',this.checked,true,true)" class="w-3.5 h-3.5 accent-emerald-600" /><span>' + (isAct ? 'Ativa' : 'Pausada') + '</span></label>' +
                   '</div>' +
                 '</div>' +
 
                 '<div class="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-brand-sand/70">' +
-                  '<span class="text-[10.5px] font-bold text-brand-dark/70 mr-1">🎉 Exibir nos kits:</span>' +
+                  '<span class="text-[10.5px] font-bold text-brand-dark/70 mr-1">🎉 Exibir em:</span>' +
                   kitChecksHtml +
                 '</div>' +
 
                 '<div class="space-y-2 pt-2 border-t border-brand-sand/80">' +
-                  '<div class="flex items-center justify-between gap-2">' +
-                    '<span class="text-[11px] font-extrabold text-brand-dark">Itens desta opção (' + optsArr.length + '):</span>' +
-                    '<button type="button" onclick="window.addKitCustomOptionItemV15_9_37(' + gi + ')" class="px-2.5 py-1 rounded-lg bg-brand-dark hover:bg-brand-charcoal text-brand-gold font-extrabold text-[11px] shadow">+ Adicionar Item</button>' +
+                  '<div class="flex flex-wrap items-center justify-between gap-2">' +
+                    '<span class="text-[11px] font-extrabold text-brand-dark">🎯 Opções de escolha dentro desta categoria (' + optsArr.length + '):</span>' +
+                    '<button type="button" onclick="window.addKitCustomOptionItemV15_9_37(' + gi + ')" class="px-3 py-1.5 rounded-lg bg-brand-dark hover:bg-brand-charcoal text-brand-gold font-extrabold text-[11px] shadow">➕ Adicionar Opção de Escolha</button>' +
                   '</div>' +
-                  '<div class="space-y-1.5">' + optsRowsHtml + '</div>' +
+                  '<div class="space-y-2">' + optsRowsHtml + '</div>' +
+                  '<button type="button" onclick="window.addKitCustomOptionItemV15_9_37(' + gi + ')" class="w-full py-2 rounded-xl border-2 border-dashed border-brand-gold/70 bg-white hover:bg-amber-50 text-brand-dark font-extrabold text-xs transition">➕ Adicionar Outra Opção de Escolha nesta Categoria</button>' +
                 '</div>' +
               '</div>';
             }).join('');
@@ -14844,10 +14969,10 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         return '<div class="bg-white p-4 rounded-2xl border-2 border-brand-gold/60 space-y-3 shadow-sm">' +
           '<div class="flex flex-wrap items-center justify-between gap-2 border-b border-brand-sand pb-2.5">' +
             '<div>' +
-              '<h4 class="font-serif font-bold text-sm text-brand-dark">🧩 Novas Opções Personalizadas dentro dos Kits (' + groups.length + ')</h4>' +
-              '<p class="text-[11px] text-brand-dark/65">Crie novas seções de escolha dentro do Kit Festa (ex: Bebidas, Assados, Decoração, Lembrancinhas) e edite livremente o nome, a descrição e os itens.</p>' +
+              '<h4 class="font-serif font-bold text-sm text-brand-dark">🧩 Categorias Personalizadas dentro dos Kits & Bolos (' + groups.length + ')</h4>' +
+              '<p class="text-[11px] text-brand-dark/65">Crie novas categorias, adicione quantas opções de escolha quiser (com sub-sabores opcionais) e precifique por tamanho do bolo/kit.</p>' +
             '</div>' +
-            '<button type="button" onclick="window.addKitCustomGroupV15_9_37()" class="px-3.5 py-2 rounded-xl bg-brand-dark hover:bg-brand-charcoal text-brand-gold font-extrabold text-xs shadow shrink-0">➕ Criar Nova Opção no Kit</button>' +
+            '<button type="button" onclick="window.addKitCustomGroupV15_9_37()" class="px-3.5 py-2 rounded-xl bg-brand-dark hover:bg-brand-charcoal text-brand-gold font-extrabold text-xs shadow shrink-0">➕ Criar Nova Categoria no Kit</button>' +
           '</div>' +
           '<div class="space-y-3">' + groupsHtml + '</div>' +
         '</div>';
@@ -15102,7 +15227,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
               '</div>' +
               '<div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-brand-sand/70 text-[11px]">' +
                 '<span class="text-brand-dark/70 font-semibold">🧩 Opções personalizadas ativas neste kit: <strong class="text-brand-dark">' + linkedCustomCnt + '</strong></span>' +
-                '<button type="button" onclick="window.addKitCustomGroupV15_9_37(\'' + window.escapeHtml(k.id || '') + '\')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-brand-gold/20 border border-brand-gold text-brand-dark font-extrabold text-[11px] transition">➕ Criar Opção Exclusiva neste Kit</button>' +
+                '<button type="button" onclick="window.addKitCustomGroupV15_9_37(\'' + window.escapeHtml(k.id || '') + '\')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-brand-gold/20 border border-brand-gold text-brand-dark font-extrabold text-[11px] transition">➕ Criar Categoria Exclusiva neste Kit</button>' +
               '</div>' +
             '</div>';
           }).join('');
@@ -15115,7 +15240,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
                   '<p class="text-[11px] text-brand-dark/65">Edite os kits, crie novas opções dentro deles logo abaixo ou renomeie as opções já existentes.</p>' +
                 '</div>' +
                 '<div class="flex flex-wrap items-center gap-1.5">' +
-                  '<button type="button" onclick="window.addKitCustomGroupV15_9_37()" class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-brand-dark font-extrabold text-xs shadow">➕ Nova Opção nos Kits</button>' +
+                  '<button type="button" onclick="window.addKitCustomGroupV15_9_37()" class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-brand-dark font-extrabold text-xs shadow">➕ Nova Categoria nos Kits</button>' +
                   '<button type="button" onclick="window.addEncItemV15_9_13(\'kitFestaSizes\')" class="px-3 py-1.5 rounded-xl bg-brand-dark text-brand-gold font-extrabold text-xs shadow">+ Novo Tamanho de Kit</button>' +
                 '</div>' +
               '</div>' +
@@ -15360,7 +15485,8 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
           const recCountsB = window.normalizeRecheioCountsV15_9_39(state, cfg, reqLayersB);
           const recAdd = window.computeRecheiosExtraByLayerV15_9_39(cfg, recCountsB, sz, 'bolo');
           const boloExtrasAdd = window.computeEncExtrasTotalV15_9_36(cfg.boloExtras, state.boloExtrasQty, sz, 'bolo');
-          return +(Number(sz.price || 0) + msAdd + recAdd + boloExtrasAdd).toFixed(2);
+          const boloCustomAdd = window.computeAllKitCustomGroupsTotalV15_9_37(cfg, sz, state.kitCustomQty, 'bolo');
+          return +(Number(sz.price || 0) + msAdd + recAdd + boloExtrasAdd + boloCustomAdd).toFixed(2);
         }
         if (type === 'encomenda-kit-festa') {
           const kt = cfg.kitFestaSizes[state.sizeIdx] || cfg.kitFestaSizes[0] || { price: 0 };
@@ -15415,9 +15541,16 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
           const sz = cfg.boloSizes[nextIdx] || cfg.boloSizes[0];
           const reqL = window.getCakeRecheioLayersV15_9_39(sz);
           window.normalizeRecheioCountsV15_9_39(cust.state, cfg, reqL);
-          const hasBySizeSel = (cfg.boloExtras || []).some(function(ex) {
+          let hasBySizeSel = (cfg.boloExtras || []).some(function(ex) {
             return ex && ex.priceMode === 'by_size' && cust.state.boloExtrasQty && Number(cust.state.boloExtrasQty[ex.id] || 0) > 0;
           });
+          if (!hasBySizeSel && cust.state.kitCustomQty) {
+            window.getActiveCustomGroupsForBoloV15_9_40(cfg).forEach(function(g) {
+              if ((g.options || []).some(function(o) { return o && o.priceMode === 'by_size' && cust.state.kitCustomQty[g.id] && Number(cust.state.kitCustomQty[g.id][o.id] || 0) > 0; })) {
+                hasBySizeSel = true;
+              }
+            });
+          }
           const hasPaidRec = window.computeRecheiosExtraByLayerV15_9_39(cfg, cust.state.recheioCounts, sz, 'bolo') > 0;
           if ((hasBySizeSel || hasPaidRec) && sz) {
             toast('✨ Valores de recheios e adicionais ajustados para ' + window.getCakeSizeBadgeLabelV15_9_38(sz, 'bolo') + '.');
@@ -15901,19 +16034,33 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         });
       };
 
-      window.computeAllKitCustomGroupsTotalV15_9_37 = function(cfg, kitObj, customQtyRoot) {
+      window.getActiveCustomGroupsForBoloV15_9_40 = function(cfg) {
+        const groups = Array.isArray(cfg && cfg.kitCustomGroups) ? cfg.kitCustomGroups : [];
+        return groups.filter(function(g) {
+          if (!g || g.active === false || !g.includeBoloGrande) return false;
+          const activeOpts = (Array.isArray(g.options) ? g.options : []).filter(function(o) { return o && o.active !== false && o.name; });
+          return activeOpts.length > 0;
+        });
+      };
+
+      window.computeAllKitCustomGroupsTotalV15_9_37 = function(cfg, sizeObj, customQtyRoot, mode) {
         if (!customQtyRoot || typeof customQtyRoot !== 'object') return 0;
-        const groups = window.getActiveCustomGroupsForKitV15_9_37(cfg, kitObj, null);
+        const m = mode === 'bolo' ? 'bolo' : 'kit';
+        const groups = m === 'bolo'
+          ? window.getActiveCustomGroupsForBoloV15_9_40(cfg)
+          : window.getActiveCustomGroupsForKitV15_9_37(cfg, sizeObj, null);
         let sum = 0;
         groups.forEach(function(g) {
-          sum += window.computeEncExtrasTotalV15_9_36(g.options, customQtyRoot[g.id], kitObj, 'kit');
+          sum += window.computeEncExtrasTotalV15_9_36(g.options, customQtyRoot[g.id], sizeObj, m);
         });
         return Math.round(sum * 100) / 100;
       };
 
-      window.countSelectedKitCustomGroupsV15_9_37 = function(cfg, kitObj, customQtyRoot, placementFilter) {
+      window.countSelectedKitCustomGroupsV15_9_37 = function(cfg, sizeObj, customQtyRoot, placementFilter, mode) {
         if (!customQtyRoot || typeof customQtyRoot !== 'object') return 0;
-        const groups = window.getActiveCustomGroupsForKitV15_9_37(cfg, kitObj, placementFilter);
+        const groups = mode === 'bolo'
+          ? window.getActiveCustomGroupsForBoloV15_9_40(cfg)
+          : window.getActiveCustomGroupsForKitV15_9_37(cfg, sizeObj, placementFilter);
         let cnt = 0;
         groups.forEach(function(g) {
           cnt += window.countSelectedEncExtrasV15_9_36(g.options, customQtyRoot[g.id]);
@@ -15921,18 +16068,81 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         return cnt;
       };
 
+      window.formatKitCustomGroupSummaryV15_9_40 = function(grp, qtyMap, subMap) {
+        if (!grp || !Array.isArray(grp.options) || !qtyMap || typeof qtyMap !== 'object') return '';
+        const sMap = (subMap && typeof subMap === 'object') ? subMap : {};
+        const parts = [];
+        grp.options.forEach(function(item) {
+          if (!item || item.active === false || !item.id) return;
+          const q = Math.max(0, Math.round(Number(qtyMap[item.id] || 0)));
+          if (q <= 0) return;
+          const subs = window.parseCustomSubOptionsV15_9_40(item);
+          const chosenSub = subs.length ? (sMap[item.id] || subs[0]) : '';
+          const subSuffix = chosenSub ? (' (' + chosenSub + ')') : '';
+          const label = (q > 1 || item.allowQty) ? (q + 'x ' + item.name + subSuffix) : (item.name + subSuffix);
+          parts.push(label);
+        });
+        return parts.join(', ');
+      };
+
+      window.selectKitCustomOptSubV15_9_40 = function(groupId, optId, subVal) {
+        const cust = getActiveEncCustV15_9_25();
+        if (!cust || !cust.state || !groupId || !optId) return;
+        const cfg = window.ensureFullEncomendaCfgV15_9_13();
+        const grp = (cfg.kitCustomGroups || []).find(function(g) { return g && g.id === groupId; });
+        const root = (cust.state.kitCustomQty && typeof cust.state.kitCustomQty === 'object') ? cust.state.kitCustomQty : (cust.state.kitCustomQty = {});
+        const map = (root[groupId] && typeof root[groupId] === 'object') ? root[groupId] : (root[groupId] = {});
+        const subRoot = (cust.state.kitCustomSub && typeof cust.state.kitCustomSub === 'object') ? cust.state.kitCustomSub : (cust.state.kitCustomSub = {});
+        const sMap = (subRoot[groupId] && typeof subRoot[groupId] === 'object') ? subRoot[groupId] : (subRoot[groupId] = {});
+        if (Number(map[optId] || 0) <= 0) {
+          const maxSel = grp ? Math.max(0, Number(grp.maxSelect || 0)) : 0;
+          const curSel = grp ? window.countSelectedEncExtrasV15_9_36(grp.options, map) : 0;
+          if (maxSel === 1) {
+            Object.keys(map).forEach(function(k) { delete map[k]; });
+            map[optId] = 1;
+          } else if (maxSel > 0 && curSel >= maxSel) {
+            toast('⚠️ Limite máximo de ' + maxSel + ' ' + (maxSel === 1 ? 'escolha' : 'escolhas') + ' nesta seção.');
+            return;
+          } else {
+            map[optId] = 1;
+          }
+        }
+        sMap[optId] = String(subVal || '');
+        window.renderCustomizerBody();
+      };
+
       window.toggleKitCustomGroupOptV15_9_37 = function(groupId, optId, allowMulti) {
         const cust = getActiveEncCustV15_9_25();
         if (!cust || !cust.state || !groupId || !optId) return;
+        const cfg = window.ensureFullEncomendaCfgV15_9_13();
+        const grp = (cfg.kitCustomGroups || []).find(function(g) { return g && g.id === groupId; });
+        const maxSel = grp ? Math.max(0, Number(grp.maxSelect || 0)) : (allowMulti ? 0 : 1);
         const root = (cust.state.kitCustomQty && typeof cust.state.kitCustomQty === 'object') ? cust.state.kitCustomQty : (cust.state.kitCustomQty = {});
         const map = (root[groupId] && typeof root[groupId] === 'object') ? root[groupId] : (root[groupId] = {});
-        if (!allowMulti) {
+        const subRoot = (cust.state.kitCustomSub && typeof cust.state.kitCustomSub === 'object') ? cust.state.kitCustomSub : (cust.state.kitCustomSub = {});
+        const sMap = (subRoot[groupId] && typeof subRoot[groupId] === 'object') ? subRoot[groupId] : (subRoot[groupId] = {});
+        const optObj = grp && Array.isArray(grp.options) ? grp.options.find(function(o) { return o && o.id === optId; }) : null;
+        const subs = window.parseCustomSubOptionsV15_9_40(optObj);
+
+        if (maxSel === 1 || !allowMulti) {
           const already = Number(map[optId] || 0) > 0;
           Object.keys(map).forEach(function(k) { delete map[k]; });
-          if (!already) map[optId] = 1;
+          if (!already) {
+            map[optId] = 1;
+            if (subs.length && !sMap[optId]) sMap[optId] = subs[0];
+          }
         } else {
-          if (Number(map[optId] || 0) > 0) delete map[optId];
-          else map[optId] = 1;
+          if (Number(map[optId] || 0) > 0) {
+            delete map[optId];
+          } else {
+            const curSel = grp ? window.countSelectedEncExtrasV15_9_36(grp.options, map) : 0;
+            if (maxSel > 0 && curSel >= maxSel) {
+              toast('⚠️ Você pode escolher no máximo ' + maxSel + ' ' + (maxSel === 1 ? 'opção' : 'opções') + ' em "' + ((grp && grp.title) || 'esta seção') + '".');
+              return;
+            }
+            map[optId] = 1;
+            if (subs.length && !sMap[optId]) sMap[optId] = subs[0];
+          }
         }
         window.renderCustomizerBody();
       };
@@ -15940,62 +16150,121 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
       window.changeKitCustomGroupOptQtyV15_9_37 = function(groupId, optId, delta) {
         const cust = getActiveEncCustV15_9_25();
         if (!cust || !cust.state || !groupId || !optId) return;
+        const cfg = window.ensureFullEncomendaCfgV15_9_13();
+        const grp = (cfg.kitCustomGroups || []).find(function(g) { return g && g.id === groupId; });
+        const maxSel = grp ? Math.max(0, Number(grp.maxSelect || 0)) : 0;
         const root = (cust.state.kitCustomQty && typeof cust.state.kitCustomQty === 'object') ? cust.state.kitCustomQty : (cust.state.kitCustomQty = {});
         const map = (root[groupId] && typeof root[groupId] === 'object') ? root[groupId] : (root[groupId] = {});
-        const nextQ = Math.max(0, Math.min(20, Math.round(Number(map[optId] || 0)) + Number(delta || 0)));
-        if (nextQ <= 0) delete map[optId];
-        else map[optId] = nextQ;
+        const subRoot = (cust.state.kitCustomSub && typeof cust.state.kitCustomSub === 'object') ? cust.state.kitCustomSub : (cust.state.kitCustomSub = {});
+        const sMap = (subRoot[groupId] && typeof subRoot[groupId] === 'object') ? subRoot[groupId] : (subRoot[groupId] = {});
+        const d = Number(delta || 0);
+        if (d > 0 && maxSel > 0) {
+          const curSel = grp ? window.countSelectedEncExtrasV15_9_36(grp.options, map) : 0;
+          if (curSel + d > maxSel) {
+            toast('⚠️ Limite máximo de ' + maxSel + ' ' + (maxSel === 1 ? 'escolha' : 'escolhas') + ' em "' + ((grp && grp.title) || 'esta seção') + '".');
+            return;
+          }
+        }
+        const nextQ = Math.max(0, Math.min(20, Math.round(Number(map[optId] || 0)) + d));
+        if (nextQ <= 0) {
+          delete map[optId];
+        } else {
+          map[optId] = nextQ;
+          const optObj = grp && Array.isArray(grp.options) ? grp.options.find(function(o) { return o && o.id === optId; }) : null;
+          const subs = window.parseCustomSubOptionsV15_9_40(optObj);
+          if (subs.length && !sMap[optId]) sMap[optId] = subs[0];
+        }
         window.renderCustomizerBody();
       };
 
-      window.renderKitCustomGroupsHtmlForPlacementV15_9_37 = function(cfg, kitObj, customQtyRoot, placementFilter) {
-        const groups = window.getActiveCustomGroupsForKitV15_9_37(cfg, kitObj, placementFilter);
+      window.renderKitCustomGroupsHtmlForPlacementV15_9_37 = function(cfg, sizeObj, customQtyRoot, placementFilter, mode, customSubRoot) {
+        const m = mode === 'bolo' ? 'bolo' : 'kit';
+        const groups = m === 'bolo'
+          ? window.getActiveCustomGroupsForBoloV15_9_40(cfg)
+          : window.getActiveCustomGroupsForKitV15_9_37(cfg, sizeObj, placementFilter);
         if (!groups.length) return '';
         const root = (customQtyRoot && typeof customQtyRoot === 'object') ? customQtyRoot : {};
+        const subRoot = (customSubRoot && typeof customSubRoot === 'object') ? customSubRoot : {};
         return groups.map(function(grp) {
           const activeOpts = (grp.options || []).filter(function(o) { return o && o.active !== false && o.name; });
           const map = (root[grp.id] && typeof root[grp.id] === 'object') ? root[grp.id] : {};
-          const subTotal = window.computeEncExtrasTotalV15_9_36(activeOpts, map, kitObj, 'kit');
+          const sMap = (subRoot[grp.id] && typeof subRoot[grp.id] === 'object') ? subRoot[grp.id] : {};
+          const subTotal = window.computeEncExtrasTotalV15_9_36(activeOpts, map, sizeObj, m);
           const selCount = window.countSelectedEncExtrasV15_9_36(activeOpts, map);
-          const isMissingReq = Boolean(grp.required && selCount <= 0);
-          const grpAnyBySize = Boolean(kitObj && activeOpts.some(function(x) { return x.priceMode === 'by_size'; }));
-          const grpSizeBadgeTxt = grpAnyBySize ? window.getCakeSizeBadgeLabelV15_9_38(kitObj, 'kit') : '';
+          const minSel = Math.max(0, Number(grp.minSelect || (grp.required ? 1 : 0)));
+          const maxSel = Math.max(0, Number(grp.maxSelect || (grp.allowMulti ? 0 : 1)));
+          const isMissingReq = Boolean(minSel > 0 && selCount < minSel);
+          const grpAnyBySize = Boolean(sizeObj && activeOpts.some(function(x) { return x.priceMode === 'by_size'; }));
+          const grpSizeBadgeTxt = grpAnyBySize ? window.getCakeSizeBadgeLabelV15_9_38(sizeObj, m) : '';
+
+          const ruleHintParts = [];
+          if (minSel > 0) ruleHintParts.push('Mín. ' + minSel);
+          if (maxSel === 1) ruleHintParts.push('Escolha 1');
+          else if (maxSel > 1) ruleHintParts.push('Até ' + maxSel);
+          const ruleHintHtml = ruleHintParts.length
+            ? '<span class="px-2 py-0.5 rounded-full bg-brand-cream border border-brand-sand text-brand-dark/75 text-[10px] font-bold">' + window.escapeHtml(ruleHintParts.join(' • ')) + (selCount > 0 ? (' (' + selCount + ')') : '') + '</span>'
+            : '';
 
           const cardsHtml = activeOpts.map(function(ex) {
             const q = Math.max(0, Math.round(Number(map[ex.id] || 0)));
             const isSel = q > 0;
             const unitBadge = ex.unitLabel ? (' <span class="text-[10px] font-bold text-brand-dark/55">(' + window.escapeHtml(ex.unitLabel) + ')</span>') : '';
-            const effPrice = window.resolveEncExtraUnitPriceV15_9_38(ex, kitObj, 'kit').value;
+            const effPrice = window.resolveEncExtraUnitPriceV15_9_38(ex, sizeObj, m).value;
             const priceLine = effPrice > 0
               ? ('+ ' + window.escapeHtml(fmtBRL(effPrice)) + (isSel && q > 1 ? (' • subtotal: +' + window.escapeHtml(fmtBRL(effPrice * q))) : ''))
               : 'Incluso';
+            const subs = window.parseCustomSubOptionsV15_9_40(ex);
+            const chosenSub = subs.length ? (sMap[ex.id] || subs[0]) : '';
+            const subPillsHtml = (subs.length > 0 && isSel)
+              ? '<div class="mt-2 pt-2 border-t border-brand-gold/30 flex flex-wrap items-center gap-1.5">' +
+                  '<span class="text-[10px] font-extrabold text-brand-goldDark">Escolha a variação:</span>' +
+                  subs.map(function(sv) {
+                    const subAct = chosenSub === sv;
+                    return '<button type="button" data-gid="' + window.escapeHtml(grp.id) + '" data-oid="' + window.escapeHtml(ex.id) + '" data-sub="' + window.escapeHtml(sv) + '" onclick="event.stopPropagation();window.selectKitCustomOptSubV15_9_40(this.dataset.gid,this.dataset.oid,this.dataset.sub)" class="px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition ' +
+                      (subAct ? 'bg-brand-dark text-brand-gold border-brand-gold shadow-sm' : 'bg-white text-brand-dark/80 border-brand-sand hover:border-brand-gold') + '">' +
+                      (subAct ? '✓ ' : '') + window.escapeHtml(sv) + '</button>';
+                  }).join('') +
+                '</div>'
+              : '';
+            const subHintPreview = (subs.length > 0 && !isSel)
+              ? '<span class="text-[10px] text-brand-goldDark/90 font-semibold block mt-0.5">Opções: ' + window.escapeHtml(subs.join(' • ')) + '</span>'
+              : '';
 
-            if (!grp.allowMulti || !ex.allowQty) {
-              return '<button type="button" data-gid="' + window.escapeHtml(grp.id) + '" data-oid="' + window.escapeHtml(ex.id) + '" onclick="window.toggleKitCustomGroupOptV15_9_37(this.dataset.gid,this.dataset.oid,' + (grp.allowMulti ? 'true' : 'false') + ')" class="w-full p-3 rounded-xl border text-left transition flex items-center justify-between gap-2 ' + encSelClsV25(isSel) + '">' +
-                '<div class="min-w-0 flex-1">' +
-                  '<span class="text-xs font-bold text-brand-dark block leading-snug">' + (isSel ? '✅ ' : '') + window.escapeHtml(ex.name) + unitBadge + '</span>' +
-                  (ex.desc ? '<span class="text-[10.5px] text-brand-dark/60 font-normal block mt-0.5">' + window.escapeHtml(ex.desc) + '</span>' : '') +
-                '</div>' +
-                '<span class="text-xs font-extrabold text-brand-goldDark shrink-0 whitespace-nowrap">' + priceLine + '</span>' +
-              '</button>';
+            if (maxSel === 1 || !grp.allowMulti || !ex.allowQty) {
+              return '<div class="rounded-xl border transition ' + encSelClsV25(isSel) + '">' +
+                '<button type="button" data-gid="' + window.escapeHtml(grp.id) + '" data-oid="' + window.escapeHtml(ex.id) + '" onclick="window.toggleKitCustomGroupOptV15_9_37(this.dataset.gid,this.dataset.oid,' + ((maxSel !== 1 && grp.allowMulti) ? 'true' : 'false') + ')" class="w-full p-3 text-left flex items-center justify-between gap-2">' +
+                  '<div class="min-w-0 flex-1">' +
+                    '<span class="text-xs font-bold text-brand-dark block leading-snug">' + (isSel ? '✅ ' : '') + window.escapeHtml(ex.name) + unitBadge + '</span>' +
+                    (ex.desc ? '<span class="text-[10.5px] text-brand-dark/60 font-normal block mt-0.5">' + window.escapeHtml(ex.desc) + '</span>' : '') +
+                    subHintPreview +
+                  '</div>' +
+                  '<span class="text-xs font-extrabold text-brand-goldDark shrink-0 whitespace-nowrap">' + priceLine + '</span>' +
+                '</button>' +
+                (subPillsHtml ? ('<div class="px-3 pb-3 -mt-1">' + subPillsHtml + '</div>') : '') +
+              '</div>';
             }
 
-            return '<div class="p-3 rounded-xl border transition flex items-center justify-between gap-2 ' + encSelClsV25(isSel) + '">' +
-              '<div class="min-w-0 flex-1">' +
-                '<span class="text-xs font-bold text-brand-dark block leading-snug">' + window.escapeHtml(ex.name) + unitBadge + '</span>' +
-                (ex.desc ? '<span class="text-[10.5px] text-brand-dark/60 font-normal block mt-0.5">' + window.escapeHtml(ex.desc) + '</span>' : '') +
-                '<span class="text-[10.5px] font-extrabold text-brand-goldDark block mt-0.5">' + priceLine + '</span>' +
+            const canAddMore = !(maxSel > 0 && selCount >= maxSel);
+            return '<div class="p-3 rounded-xl border transition ' + encSelClsV25(isSel) + '">' +
+              '<div class="flex items-center justify-between gap-2">' +
+                '<div class="min-w-0 flex-1">' +
+                  '<span class="text-xs font-bold text-brand-dark block leading-snug">' + window.escapeHtml(ex.name) + unitBadge + '</span>' +
+                  (ex.desc ? '<span class="text-[10.5px] text-brand-dark/60 font-normal block mt-0.5">' + window.escapeHtml(ex.desc) + '</span>' : '') +
+                  subHintPreview +
+                  '<span class="text-[10.5px] font-extrabold text-brand-goldDark block mt-0.5">' + priceLine + '</span>' +
+                '</div>' +
+                '<div class="flex items-center gap-1.5 shrink-0">' +
+                  '<button type="button" data-gid="' + window.escapeHtml(grp.id) + '" data-oid="' + window.escapeHtml(ex.id) + '" onclick="window.changeKitCustomGroupOptQtyV15_9_37(this.dataset.gid,this.dataset.oid,-1)" ' + (q <= 0 ? 'disabled' : '') + ' class="w-8 h-8 rounded-lg font-extrabold text-sm flex items-center justify-center ' + (q > 0 ? 'bg-brand-sand hover:bg-brand-sand/80 text-brand-dark' : 'bg-brand-sand/40 text-brand-dark/30 cursor-not-allowed') + '">-</button>' +
+                  '<span class="w-6 text-center text-xs font-extrabold ' + (isSel ? 'text-brand-dark' : 'text-brand-dark/45') + '">' + q + '</span>' +
+                  '<button type="button" data-gid="' + window.escapeHtml(grp.id) + '" data-oid="' + window.escapeHtml(ex.id) + '" onclick="window.changeKitCustomGroupOptQtyV15_9_37(this.dataset.gid,this.dataset.oid,1)" ' + (!canAddMore ? 'disabled' : '') + ' class="w-8 h-8 rounded-lg font-extrabold text-sm flex items-center justify-center ' + (canAddMore ? 'bg-brand-dark hover:bg-brand-charcoal text-brand-gold shadow-sm' : 'bg-brand-sand/40 text-brand-dark/30 cursor-not-allowed') + '">+</button>' +
+                '</div>' +
               '</div>' +
-              '<div class="flex items-center gap-1.5 shrink-0">' +
-                '<button type="button" data-gid="' + window.escapeHtml(grp.id) + '" data-oid="' + window.escapeHtml(ex.id) + '" onclick="window.changeKitCustomGroupOptQtyV15_9_37(this.dataset.gid,this.dataset.oid,-1)" ' + (q <= 0 ? 'disabled' : '') + ' class="w-8 h-8 rounded-lg font-extrabold text-sm flex items-center justify-center ' + (q > 0 ? 'bg-brand-sand hover:bg-brand-sand/80 text-brand-dark' : 'bg-brand-sand/40 text-brand-dark/30 cursor-not-allowed') + '">-</button>' +
-                '<span class="w-6 text-center text-xs font-extrabold ' + (isSel ? 'text-brand-dark' : 'text-brand-dark/45') + '">' + q + '</span>' +
-                '<button type="button" data-gid="' + window.escapeHtml(grp.id) + '" data-oid="' + window.escapeHtml(ex.id) + '" onclick="window.changeKitCustomGroupOptQtyV15_9_37(this.dataset.gid,this.dataset.oid,1)" class="w-8 h-8 rounded-lg bg-brand-dark hover:bg-brand-charcoal text-brand-gold font-extrabold text-sm flex items-center justify-center shadow-sm">+</button>' +
-              '</div>' +
+              subPillsHtml +
             '</div>';
           }).join('');
 
           const badgeHtml = isMissingReq
-            ? '<span class="px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-400 text-amber-950 text-[10px] font-extrabold shrink-0">Obrigatório</span>'
+            ? '<span class="px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-400 text-amber-950 text-[10px] font-extrabold shrink-0">Obrigatório (' + selCount + '/' + minSel + ')</span>'
             : (selCount > 0
                 ? '<span class="px-2.5 py-0.5 rounded-full bg-brand-dark text-brand-gold text-[10.5px] font-extrabold shrink-0">' + (subTotal > 0 ? ('+' + window.escapeHtml(fmtBRL(subTotal))) : ('✅ ' + selCount + ' sel.')) + '</span>'
                 : '<span class="px-2 py-0.5 rounded-full bg-brand-cream border border-brand-sand text-brand-dark/60 text-[10px] font-bold shrink-0">Opcional</span>');
@@ -16008,6 +16277,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
               '</div>' +
               '<div class="flex flex-wrap items-center gap-1.5 shrink-0">' +
                 (grpSizeBadgeTxt ? '<span class="px-2 py-0.5 rounded-full bg-amber-50 border border-brand-gold/60 text-brand-goldDark text-[10px] font-extrabold">Valores p/ ' + window.escapeHtml(grpSizeBadgeTxt) + '</span>' : '') +
+                ruleHintHtml +
                 badgeHtml +
               '</div>' +
             '</div>' +
@@ -16027,9 +16297,9 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
         window.ensureFullEncomendaCfgV15_9_13();
         const nextCust = { product: p, type: type, step: 1, state: {} };
         if (type === 'encomenda-bolo-grande') {
-          nextCust.state = { sizeIdx: 0, massaIdx: 0, recheioCounts: {}, recheios: [], boloExtrasQty: {} };
+          nextCust.state = { sizeIdx: 0, massaIdx: 0, recheioCounts: {}, recheios: [], boloExtrasQty: {}, kitCustomQty: {}, kitCustomSub: {} };
         } else if (type === 'encomenda-kit-festa') {
-          nextCust.state = { sizeIdx: 0, massaIdx: 0, recheioCounts: {}, recheios: [], boloExtrasQty: {}, docesCounts: {}, salgadosCounts: {}, kitDocesExtrasQty: {}, kitSalgadosExtrasQty: {}, kitCustomQty: {}, doces: [], salgados: [] };
+          nextCust.state = { sizeIdx: 0, massaIdx: 0, recheioCounts: {}, recheios: [], boloExtrasQty: {}, docesCounts: {}, salgadosCounts: {}, kitDocesExtrasQty: {}, kitSalgadosExtrasQty: {}, kitCustomQty: {}, kitCustomSub: {}, doces: [], salgados: [] };
         } else if (type === 'encomenda-docinhos' || type === 'encomenda-salgadinhos') {
           nextCust.state = { sizeIdx: 0, flavorCounts: {}, flavors: [] };
         } else if (type === 'encomenda-quiche') {
@@ -16070,9 +16340,19 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
           const recExtraNowB = window.computeRecheiosExtraByLayerV15_9_39(cfg, recCountsB, sz, 'bolo');
           const recSummaryB = window.formatRecheiosSummaryV15_9_39(cfg, recCountsB, reqLayersB);
           const msAddNow = window.getCakeOptionExtraForSizeV15_9_25(ms, sz, 'bolo').value;
-          const boloExtrasCnt = window.countSelectedEncExtrasV15_9_36(cfg.boloExtras, state.boloExtrasQty);
-          const boloExtrasVal = window.computeEncExtrasTotalV15_9_36(cfg.boloExtras, state.boloExtrasQty, sz, 'bolo');
+          const boloCustomGroupsNow = window.getActiveCustomGroupsForBoloV15_9_40(cfg);
+          const boloCustomCnt = window.countSelectedKitCustomGroupsV15_9_37(cfg, sz, state.kitCustomQty, null, 'bolo');
+          const boloExtrasCnt = window.countSelectedEncExtrasV15_9_36(cfg.boloExtras, state.boloExtrasQty) + boloCustomCnt;
+          const boloExtrasVal = +(
+            window.computeEncExtrasTotalV15_9_36(cfg.boloExtras, state.boloExtrasQty, sz, 'bolo') +
+            window.computeAllKitCustomGroupsTotalV15_9_37(cfg, sz, state.kitCustomQty, 'bolo')
+          ).toFixed(2);
           const boloExtrasTxt = window.formatEncExtrasSummaryV15_9_36(cfg.boloExtras, state.boloExtrasQty);
+          const boloCustomSummaryLines = [];
+          boloCustomGroupsNow.forEach(function(g) {
+            const txtG = window.formatKitCustomGroupSummaryV15_9_40(g, (state.kitCustomQty && state.kitCustomQty[g.id]) || {}, (state.kitCustomSub && state.kitCustomSub[g.id]) || {});
+            if (txtG) boloCustomSummaryLines.push({ title: g.title || 'Opção Extra', text: txtG });
+          });
 
           let stepHtml = '';
           if (step === 1) {
@@ -16120,8 +16400,11 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
               sz,
               'bolo'
             );
+            const boloCustomHtml = window.renderKitCustomGroupsHtmlForPlacementV15_9_37(cfg, sz, state.kitCustomQty, null, 'bolo', state.kitCustomSub);
             stepHtml = '<div class="space-y-2.5">' +
-              (extrasBox || '<div class="p-4 rounded-2xl bg-white border border-brand-sand text-center text-xs text-brand-dark/65">Nenhum adicional extra disponível no momento. Você já pode adicionar seu bolo à sacola!</div>') +
+              ((extrasBox || boloCustomHtml)
+                ? (extrasBox + boloCustomHtml)
+                : '<div class="p-4 rounded-2xl bg-white border border-brand-sand text-center text-xs text-brand-dark/65">Nenhum adicional extra disponível no momento. Você já pode adicionar seu bolo à sacola!</div>') +
               '<div class="flex justify-start pt-2"><button type="button" onclick="window.setEncBoloStepV15_9_25(3)" class="px-4 py-2 rounded-xl bg-brand-sand text-brand-dark text-xs font-bold">← Voltar p/ Recheios</button></div>' +
             '</div>';
           }
@@ -16139,7 +16422,13 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
               '<p>• <strong>Tamanho:</strong> ' + window.escapeHtml(sz.name) + ' (' + window.escapeHtml(fmtBRL(sz.price)) + ')</p>' +
               '<p>• <strong>Massa:</strong> ' + window.escapeHtml(ms.name) + (msAddNow > 0 ? (' (+' + window.escapeHtml(fmtBRL(msAddNow)) + ')') : '') + '</p>' +
               '<p>• <strong>Recheios (' + sumLayersB + '/' + reqLayersB + ' cam.):</strong> ' + window.escapeHtml(recSummaryB || ('Escolha ' + reqLayersB + ' camadas na etapa 3')) + (recExtraNowB > 0 ? (' <span class="text-brand-goldLight font-bold">(+' + window.escapeHtml(fmtBRL(recExtraNowB)) + ')</span>') : '') + '</p>' +
-              (boloExtrasTxt ? ('<p class="text-brand-goldLight pt-1 border-t border-white/10">✨ <strong>Adicionais do Bolo (+' + window.escapeHtml(fmtBRL(boloExtrasVal)) + '):</strong> ' + window.escapeHtml(boloExtrasTxt) + '</p>') : '') +
+              ((boloExtrasTxt || boloCustomSummaryLines.length > 0)
+                ? '<div class="text-brand-goldLight pt-1 border-t border-white/10 space-y-0.5">' +
+                    '<p class="font-extrabold text-[10.5px] text-amber-300">✨ Adicionais & Personalizações' + (boloExtrasVal > 0 ? (' (+' + window.escapeHtml(fmtBRL(boloExtrasVal)) + ')') : '') + ':</p>' +
+                    (boloExtrasTxt ? ('<p>• <strong>Adicionais do Bolo:</strong> ' + window.escapeHtml(boloExtrasTxt) + '</p>') : '') +
+                    boloCustomSummaryLines.map(function(cl) { return '<p>• <strong>' + window.escapeHtml(cl.title) + ':</strong> ' + window.escapeHtml(cl.text) + '</p>'; }).join('') +
+                  '</div>'
+                : '') +
             '</div>';
           return;
         }
@@ -16180,7 +16469,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
           const salgExTxt = window.formatEncExtrasSummaryV15_9_36(cfg.kitSalgadosExtras, state.kitSalgadosExtrasQty);
           const customSummaryLines = [];
           window.getActiveCustomGroupsForKitV15_9_37(cfg, kt, null).forEach(function(g) {
-            const txtG = window.formatEncExtrasSummaryV15_9_36(g.options, (state.kitCustomQty && state.kitCustomQty[g.id]) || {});
+            const txtG = window.formatKitCustomGroupSummaryV15_9_40(g, (state.kitCustomQty && state.kitCustomQty[g.id]) || {}, (state.kitCustomSub && state.kitCustomSub[g.id]) || {});
             if (txtG) customSummaryLines.push({ title: g.title || 'Opção Extra', text: txtG });
           });
 
@@ -16228,7 +16517,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
                 '</div>' +
               '</div>' +
               window.renderEncExtrasSelectorHtmlV15_9_36('boloExtrasQty', window.escapeHtml(mBolo.title), window.escapeHtml(mBolo.desc), cfg.boloExtras, state.boloExtrasQty, kt, 'kit') +
-              window.renderKitCustomGroupsHtmlForPlacementV15_9_37(cfg, kt, state.kitCustomQty, 'step_bolo') +
+              window.renderKitCustomGroupsHtmlForPlacementV15_9_37(cfg, kt, state.kitCustomQty, 'step_bolo', 'kit', state.kitCustomSub) +
               '<div class="flex justify-between pt-1">' +
                 '<button type="button" onclick="window.setEncBoloStepV15_9_25(1)" class="px-4 py-2 rounded-xl bg-brand-sand text-brand-dark text-xs font-bold">← 1. Tamanho</button>' +
                 '<button type="button" onclick="window.setEncBoloStepV15_9_25(3)" class="px-4 py-2 rounded-xl bg-brand-dark text-brand-gold text-xs font-extrabold shadow">Avançar: 3. Docinhos →</button>' +
@@ -16238,7 +16527,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
             kitStepHtml = '<div class="space-y-3">' +
               window.renderPartyLotSelectorHtmlV15_9_25('kit_doces', '3. Distribua os ' + reqDoces + ' Docinhos inclusos no Kit', cfg.docinhosFlavors, state.docesCounts, reqDoces, Number(kt.docesMaxFlavors || 1)) +
               window.renderEncExtrasSelectorHtmlV15_9_36('kitDocesExtrasQty', window.escapeHtml(mDoces.title), window.escapeHtml(mDoces.desc), cfg.kitDocesExtras, state.kitDocesExtrasQty, kt, 'kit') +
-              window.renderKitCustomGroupsHtmlForPlacementV15_9_37(cfg, kt, state.kitCustomQty, 'step_doces') +
+              window.renderKitCustomGroupsHtmlForPlacementV15_9_37(cfg, kt, state.kitCustomQty, 'step_doces', 'kit', state.kitCustomSub) +
               '<div class="flex justify-between pt-1">' +
                 '<button type="button" onclick="window.setEncBoloStepV15_9_25(2)" class="px-4 py-2 rounded-xl bg-brand-sand text-brand-dark text-xs font-bold">← 2. Bolo</button>' +
                 '<button type="button" onclick="window.setEncBoloStepV15_9_25(4)" class="px-4 py-2 rounded-xl bg-brand-dark text-brand-gold text-xs font-extrabold shadow">Avançar: 4. Salgadinhos →</button>' +
@@ -16248,7 +16537,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
             kitStepHtml = '<div class="space-y-3">' +
               window.renderPartyLotSelectorHtmlV15_9_25('kit_salgados', '4. Distribua os ' + reqSalg + ' Salgadinhos inclusos no Kit', cfg.salgadinhosFlavors, state.salgadosCounts, reqSalg, Number(kt.salgadosMaxFlavors || 1)) +
               window.renderEncExtrasSelectorHtmlV15_9_36('kitSalgadosExtrasQty', window.escapeHtml(mSalg.title), window.escapeHtml(mSalg.desc), cfg.kitSalgadosExtras, state.kitSalgadosExtrasQty, kt, 'kit') +
-              window.renderKitCustomGroupsHtmlForPlacementV15_9_37(cfg, kt, state.kitCustomQty, 'step_salgados') +
+              window.renderKitCustomGroupsHtmlForPlacementV15_9_37(cfg, kt, state.kitCustomQty, 'step_salgados', 'kit', state.kitCustomSub) +
               '<div class="flex justify-between pt-1">' +
                 '<button type="button" onclick="window.setEncBoloStepV15_9_25(3)" class="px-4 py-2 rounded-xl bg-brand-sand text-brand-dark text-xs font-bold">← 3. Docinhos</button>' +
                 (hasStep5 ? '<button type="button" onclick="window.setEncBoloStepV15_9_25(5)" class="px-4 py-2 rounded-xl bg-brand-dark text-brand-gold text-xs font-extrabold shadow">Avançar: 5. + Opções →</button>' : '<span></span>') +
@@ -16256,7 +16545,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
             '</div>';
           } else {
             kitStepHtml = '<div class="space-y-3">' +
-              window.renderKitCustomGroupsHtmlForPlacementV15_9_37(cfg, kt, state.kitCustomQty, 'step_extras') +
+              window.renderKitCustomGroupsHtmlForPlacementV15_9_37(cfg, kt, state.kitCustomQty, 'step_extras', 'kit', state.kitCustomSub) +
               '<div class="flex justify-start pt-1">' +
                 '<button type="button" onclick="window.setEncBoloStepV15_9_25(4)" class="px-4 py-2 rounded-xl bg-brand-sand text-brand-dark text-xs font-bold">← 4. Salgadinhos</button>' +
               '</div>' +
@@ -16371,8 +16660,27 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
             return;
           }
           const recs = window.formatRecheiosSummaryV15_9_39(cfg, recCountsB, reqLayersB);
+          const activeBoloCustomGroups = window.getActiveCustomGroupsForBoloV15_9_40(cfg);
+          for (let bgi = 0; bgi < activeBoloCustomGroups.length; bgi++) {
+            const bcg = activeBoloCustomGroups[bgi];
+            const minReqB = Math.max(0, Number(bcg.minSelect || (bcg.required ? 1 : 0)));
+            if (minReqB > 0) {
+              const selCntB = window.countSelectedEncExtrasV15_9_36(bcg.options, (state.kitCustomQty && state.kitCustomQty[bcg.id]) || {});
+              if (selCntB < minReqB) {
+                cust.step = 4;
+                window.renderCustomizerBody();
+                toast('⚠️ Selecione pelo menos ' + minReqB + ' ' + (minReqB === 1 ? 'opção' : 'opções') + ' em "' + (bcg.title || 'Personalização') + '".');
+                return;
+              }
+            }
+          }
           const boloExTxt = window.formatEncExtrasSummaryV15_9_36(cfg.boloExtras, state.boloExtrasQty);
-          details = sz.name + ' | Massa: ' + ms.name + ' | Recheios: ' + recs + (boloExTxt ? (' | Adicionais Bolo: ' + boloExTxt) : '');
+          const boloCustomDetailParts = [];
+          activeBoloCustomGroups.forEach(function(bcg) {
+            const txtB = window.formatKitCustomGroupSummaryV15_9_40(bcg, (state.kitCustomQty && state.kitCustomQty[bcg.id]) || {}, (state.kitCustomSub && state.kitCustomSub[bcg.id]) || {});
+            if (txtB) boloCustomDetailParts.push(' | ' + String(bcg.title || 'Opção Extra').replace(/^[^\wÀ-ÿ]+/, '').trim() + ': ' + txtB);
+          });
+          details = sz.name + ' | Massa: ' + ms.name + ' | Recheios: ' + recs + (boloExTxt ? (' | Adicionais Bolo: ' + boloExTxt) : '') + boloCustomDetailParts.join('');
         } else if (type === 'encomenda-kit-festa') {
           const kt = cfg.kitFestaSizes[state.sizeIdx] || cfg.kitFestaSizes[0];
           const ms = cfg.massas[state.massaIdx] || cfg.massas[0];
@@ -16406,12 +16714,13 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
           const activeCustomGroupsNow = window.getActiveCustomGroupsForKitV15_9_37(cfg, kt, null);
           for (let cgi = 0; cgi < activeCustomGroupsNow.length; cgi++) {
             const cg = activeCustomGroupsNow[cgi];
-            if (cg.required) {
+            const minReqG = Math.max(0, Number(cg.minSelect || (cg.required ? 1 : 0)));
+            if (minReqG > 0) {
               const selCntG = window.countSelectedEncExtrasV15_9_36(cg.options, (state.kitCustomQty && state.kitCustomQty[cg.id]) || {});
-              if (selCntG <= 0) {
+              if (selCntG < minReqG) {
                 cust.step = cg.placement === 'step_bolo' ? 2 : (cg.placement === 'step_doces' ? 3 : (cg.placement === 'step_salgados' ? 4 : 5));
                 window.renderCustomizerBody();
-                toast('⚠️ Selecione pelo menos 1 item em "' + (cg.title || 'Opção do Kit') + '".');
+                toast('⚠️ Selecione pelo menos ' + minReqG + ' ' + (minReqG === 1 ? 'opção' : 'opções') + ' em "' + (cg.title || 'Categoria do Kit') + '".');
                 return;
               }
             }
@@ -16423,7 +16732,7 @@ try { (function lartSurgicalPatchMain(PATCH_CFG) {
           const salgExTxt = window.formatEncExtrasSummaryV15_9_36(cfg.kitSalgadosExtras, state.kitSalgadosExtrasQty);
           const customDetailParts = [];
           activeCustomGroupsNow.forEach(function(cg) {
-            const txtG = window.formatEncExtrasSummaryV15_9_36(cg.options, (state.kitCustomQty && state.kitCustomQty[cg.id]) || {});
+            const txtG = window.formatKitCustomGroupSummaryV15_9_40(cg, (state.kitCustomQty && state.kitCustomQty[cg.id]) || {}, (state.kitCustomSub && state.kitCustomSub[cg.id]) || {});
             if (txtG) customDetailParts.push(' | ' + String(cg.title || 'Opção Extra').replace(/^[^\wÀ-ÿ]+/, '').trim() + ': ' + txtG);
           });
           details = kt.name + ' | Bolo: ' + ms.name + ' (' + recs + ')' +
